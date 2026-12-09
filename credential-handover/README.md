@@ -1,31 +1,22 @@
-# Credential Handover — SWITCH MCP Bridge prototype
+# SWITCH–Codex Bridge: MCP SDK migration patch
 
-A small **contract/validator** for explicit session-scoped bearer credential handover. This is **not** a credential extractor, OAuth refresher, Windows IPC implementation, or complete SWITCH integration.
+Copy `bridge_server_sdk.py` and `switch_client_sdk.py` into `credential-handover/` beside the existing `credential_provider.py` and `credential_handover.py`.
 
-## Protocol
-
-A trusted SWITCH controller creates a session-scoped credential, then sends one UTF-8 JSON envelope over a **protected, authenticated local IPC channel** to the bridge. The receiver validates the envelope and uses the bearer only with the declared loopback `/mcp` endpoint. Example with a deliberately fake token:
-
-```json
-{"version":1,"session_id":"session_1234","endpoint":"http://127.0.0.1:16800/mcp","bearer":"0000000000000000000000000000000000000000000000000000000000000000","expires_at":1700000300}
-```
-
-`expires_at` is a Unix timestamp; maximum lifetime is 3600 seconds. For production use, recommend 60–300 seconds and reissue on restart/rotation. Tokens never belong in CLI arguments, environment variables, source control, diagnostic traces, or Bug Sim events. A Python string cannot be securely zeroized; use short lifetimes and process isolation.
-
-## Run tests
+Install into a dedicated Python environment:
 
 ```powershell
-python -m unittest discover -s tests -v
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install "mcp>=1,<2" httpx
 ```
 
-## Required before real deployment
+Configure Codex MCP server to launch `.venv\Scripts\python.exe` with `bridge_server_sdk.py` as the argument. Use absolute paths.
 
-1. **Windows named pipe** with owner/SID validation and a restrictive DACL, or a child process with safely inherited anonymous pipe handles. Authenticate the sender; a localhost TCP socket alone is insufficient.
-2. Bind the handover to the exact controller identity, session ID and destination; verify the bridge is the intended child process.
-3. Define one-use acceptance, replay protection, expiration, revocation and atomic rotation. Do not assume an MCP bearer token has an expiry field: this is the bridge's handover lease.
-4. The current SWITCH MCP token is created inside the SWITCH session runtime. A third party cannot reliably retrieve it without a supported handover hook from SWITCH maintainers.
-5. Build a separate scoped notification credential/API if reporting to Buddy when MCP is down. Never use the MCP bearer for unrelated endpoints.
-6. Handle OAuth via official login flow only. Never scrape or copy `~/.codex/auth.json`.
-7. Add tests on Windows and fault injection for broken pipes, token rotation, process restarts, and leaked logs.
+The `bridge_health` tool works **without SWITCH credentials**. The upstream tools fail closed until the bridge receives an authenticated handover and the explicit `ALLOWED_TOOLS` policy is configured.
 
-The validator restricts URLs to explicit loopback HTTP hosts. It does not verify the peer process or guarantee that a loopback service is trusted; that belongs to the transport and controller integration.
+## Not yet integrated
+
+* The authenticated Windows IPC credential delivery is **not implemented**. Do not copy tokens from Codex OAuth files or expose a token-install MCP tool.
+* `ALLOWED_TOOLS` is empty by default. Populate it only with reviewed SWITCH tool names. For a first integration, prefer read-only tools; keep `post_message` disabled until approval controls exist.
+* The SDK's `streamablehttp_client` call signature is version-dependent; pin and verify the installed MCP SDK version before deployment.
+* This patch is a migration scaffold, **not** a tested live SWITCH connection.
+* For production, enforce peer-process identity on the handover channel and test protocol initialization, cancellation, SSE behavior, token rotation, and SDK version compatibility.
